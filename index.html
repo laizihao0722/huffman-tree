@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>哈夫曼树创建教学演示系统</title>
+    <style>
+        :root { --primary: #2563eb; --accent: #ef4444; --success: #22c55e; --bg: #f8fafc; --purple: #8b5cf6; }
+        body { font-family: 'PingFang SC', system-ui, sans-serif; background: var(--bg); margin: 0; padding: 20px; color: #1e293b; }
+        .container { max-width: 1400px; margin: 0 auto; }
+        
+        .controls { background: white; padding: 20px; border-radius: 16px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 20px; border: 1px solid #e2e8f0; }
+        .mode-switch { background: #f1f5f9; padding: 4px; border-radius: 8px; margin-right: 10px; }
+        .mode-switch button { background: transparent; color: #64748b; padding: 8px 16px; border:none; cursor:pointer; border-radius:6px; font-weight:600; }
+        .mode-switch button.active { background: white; color: var(--primary); box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        
+        input { padding: 12px; border: 2px solid #e2e8f0; border-radius: 8px; flex-grow: 1; outline: none; min-width: 300px; }
+        button { padding: 12px 20px; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; transition: 0.2s; color: white; background: var(--primary); }
+        button:hover { opacity: 0.9; transform: translateY(-1px); }
+        button:disabled { background: #cbd5e1; cursor: not-allowed; transform: none; }
+
+        .main-layout { display: grid; grid-template-columns: 1fr 350px; gap: 20px; height: 650px; }
+        #canvas-container { background: white; border-radius: 16px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); overflow: auto; border: 1px solid #e2e8f0; position: relative; }
+        .sidebar { display: flex; flex-direction: column; gap: 20px; overflow-y: auto; }
+        .card { background: white; padding: 20px; border-radius: 16px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; }
+
+        table { width: 100%; border-collapse: collapse; }
+        th, td { padding: 10px; text-align: left; border-bottom: 1px solid #f1f5f9; cursor: pointer; }
+        tr:hover td { background: #eff6ff; }
+        .active-row td { background: #dbeafe !important; border-left: 4px solid var(--primary); }
+
+        .link { fill: none; stroke: #cbd5e1; stroke-width: 2px; transition: 0.3s; }
+        .link.path-highlight { stroke: var(--accent); stroke-width: 4px; }
+        .node circle { fill: #fff; stroke: var(--primary); stroke-width: 2.5px; transition: 0.5s; }
+        .node.path-highlight circle { stroke: var(--accent); fill: #fee2e2; }
+        .link-label { font-size: 12px; font-weight: bold; fill: #64748b; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+        
+        .wpl-box { font-family: monospace; font-size: 14px; background: #f8fafc; padding: 10px; border-radius: 8px; border-left: 4px solid var(--success); }
+        .status-bar { margin-top: 10px; font-weight: bold; color: var(--primary); text-align: center; font-size: 1.1em; }
+        .btn-prev { background: #f43f5e !important; } /* 玫瑰红 */
+        .btn-next { background: var(--purple) !important; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="controls">
+        <div class="mode-switch">
+            <button id="modeWeight" class="active" onclick="switchMode('weight')">权值模式</button>
+            <button id="modeText" onclick="switchMode('text')">文本统计模式</button>
+        </div>
+        <input type="text" id="userInput" placeholder="请输入数字用逗号隔开（如：5, 12, 8, 20）">
+        <button onclick="startBuild()" id="startBtn">初始化</button>
+        <button onclick="prevStep()" id="prevBtn" class="btn-prev" disabled>上一步</button>
+        <button onclick="nextStep()" id="nextBtn" class="btn-next" disabled>下一步</button>
+        <button onclick="autoPlay()" id="autoBtn" style="background:#f59e0b" disabled>自动播放</button>
+        <button onclick="location.reload()" style="background:#64748b">重置</button>
+    </div>
+
+    <div class="status-bar" id="status">准备就绪：请先输入数据并初始化</div>
+
+    <div class="main-layout">
+        <div id="canvas-container"><svg id="svg"></svg></div>
+        <div class="sidebar">
+            <div class="card">
+                <h3>哈夫曼编码表 (点击追踪路径)</h3>
+                <table id="codeTable">
+                    <thead><tr><th>元素 (权值)</th><th>编码</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+            <div class="card">
+                <h3>WPL (带权路径长度)</h3>
+                <div id="wplDisplay" class="wpl-box">等待构建完成...</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<script>
+    let mode = 'weight';
+    let history = [], currentStep = 0;
+    let timer = null;
+
+    function switchMode(m) {
+        mode = m;
+        document.getElementById('modeWeight').classList.toggle('active', m==='weight');
+        document.getElementById('modeText').classList.toggle('active', m==='text');
+        document.getElementById('userInput').placeholder = m==='weight' ? "输入数字用逗号隔开（如：5, 12, 8）" : "输入一段文字（如：HELLO WORLD）";
+        resetSystem();
+    }
+
+    function resetSystem() {
+        stopAutoPlay();
+        history = []; currentStep = 0;
+        document.getElementById('prevBtn').disabled = true;
+        document.getElementById('nextBtn').disabled = true;
+        document.getElementById('autoBtn').disabled = true;
+        document.getElementById('startBtn').disabled = false;
+        d3.select("#svg").html("");
+        document.querySelector("#codeTable tbody").innerHTML = "";
+        document.getElementById("wplDisplay").innerText = "等待构建完成...";
+        updateStatus("准备就绪：请先输入数据并初始化");
+    }
+
+    function startBuild() {
+        const input = document.getElementById('userInput').value;
+        let weights = [];
+        if (mode === 'weight') {
+            weights = input.split(/[,，]/).map(w => ({ val: parseFloat(w.trim()), label: w.trim() })).filter(x => !isNaN(x.val));
+        } else {
+            let dict = {};
+            for(let char of input) dict[char] = (dict[char] || 0) + 1;
+            weights = Object.keys(dict).map(k => ({ val: dict[k], label: k === ' ' ? '空格' : k }));
+        }
+
+        if (weights.length < 2) return alert("请至少输入两个元素");
+
+        let nodes = weights.map((w, i) => ({ weight: w.val, name: w.label, id: "n" + i + Math.random(), isLeaf: true }));
+        history = [JSON.parse(JSON.stringify(nodes))];
+        
+        let temp = [...nodes];
+        while (temp.length > 1) {
+            temp.sort((a, b) => a.weight - b.weight);
+            let l = temp.shift(), r = temp.shift();
+            let parent = { weight: parseFloat((l.weight + r.weight).toFixed(2)), id: "p" + Math.random(), children: [l, r] };
+            temp.push(parent);
+            history.push(JSON.parse(JSON.stringify(temp)));
+        }
+        
+        currentStep = 0;
+        updateUIState();
+        document.getElementById('startBtn').disabled = true;
+        render();
+        updateStatus(`初始化完成！共有 ${history.length-1} 步。使用[下一步]或[自动播放]开始`);
+    }
+
+    function nextStep() {
+        stopAutoPlay();
+        if (currentStep < history.length - 1) {
+            currentStep++;
+            render();
+            updateUIState();
+            if (currentStep === history.length - 1) finishBuild();
+            else updateStatus(`正在构建：第 ${currentStep} / ${history.length-1} 步`);
+        }
+    }
+
+    function prevStep() {
+        stopAutoPlay();
+        if (currentStep > 0) {
+            currentStep--;
+            // 如果从完成状态回退，清空结果区
+            document.querySelector("#codeTable tbody").innerHTML = "";
+            document.getElementById("wplDisplay").innerText = "等待构建完成...";
+            
+            render();
+            updateUIState();
+            updateStatus(`已回退：当前第 ${currentStep} / ${history.length-1} 步`);
+        }
+    }
+
+    function updateUIState() {
+        document.getElementById('prevBtn').disabled = (currentStep === 0);
+        document.getElementById('nextBtn').disabled = (currentStep === history.length - 1);
+        document.getElementById('autoBtn').disabled = (currentStep === history.length - 1);
+    }
+
+    function autoPlay() {
+        if (timer) return stopAutoPlay();
+        document.getElementById('autoBtn').innerText = "停止播放";
+        document.getElementById('autoBtn').style.background = "#ef4444";
+        
+        timer = setInterval(() => {
+            if (currentStep < history.length - 1) {
+                currentStep++;
+                render();
+                updateUIState();
+                if (currentStep === history.length - 1) {
+                    stopAutoPlay();
+                    finishBuild();
+                }
+            } else {
+                stopAutoPlay();
+            }
+        }, 1000);
+    }
+
+    function stopAutoPlay() {
+        if (timer) {
+            clearInterval(timer);
+            timer = null;
+            document.getElementById('autoBtn').innerText = "自动播放";
+            document.getElementById('autoBtn').style.background = "#f59e0b";
+        }
+    }
+
+    function finishBuild() {
+        updateStatus("构建完成！点击表格行可高亮路径。");
+        generateFinalData();
+    }
+
+    function render(highlightPath = null) {
+        const svg = d3.select("#svg").html("");
+        const forest = history[currentStep];
+        const width = Math.max(document.getElementById('canvas-container').clientWidth, forest.length * 250);
+        svg.attr("width", width).attr("height", 600);
+        const gap = width / (forest.length + 1);
+
+        forest.forEach((root, i) => {
+            const hierarchy = d3.hierarchy(root);
+            d3.tree().nodeSize([50, 80])(hierarchy);
+            const g = svg.append("g").attr("transform", `translate(${gap*(i+1)}, 80)`);
+
+            g.selectAll(".link").data(hierarchy.links()).enter().append("path")
+                .attr("class", d => {
+                    let cls = "link";
+                    if(highlightPath && highlightPath.includes(d.target.data.id)) cls += " path-highlight";
+                    return cls;
+                })
+                .attr("d", d3.linkVertical().x(d => d.x).y(d => d.y));
+
+            g.selectAll(".label").data(hierarchy.links()).enter().append("text")
+                .attr("class", "link-label")
+                .attr("x", d => (d.source.x + d.target.x)/2 + (d.target.x < d.source.x ? -12 : 12))
+                .attr("y", d => (d.source.y + d.target.y)/2)
+                .text(d => d.target.x < d.source.x ? "0" : "1");
+
+            const node = g.selectAll(".node").data(hierarchy.descendants()).enter().append("g")
+                .attr("class", d => {
+                    let cls = "node";
+                    if(highlightPath && highlightPath.includes(d.data.id)) cls += " path-highlight";
+                    return cls;
+                })
+                .attr("transform", d => `translate(${d.x},${d.y})`);
+
+            node.append("circle").attr("r", 22);
+            node.append("text").attr("dy", -3).attr("text-anchor", "middle").text(d => d.data.weight);
+            if(d3.hierarchy(root).descendants().length > 1 || root.isLeaf) {
+                node.append("text").attr("dy", 15).attr("text-anchor", "middle")
+                    .style("font-size","10px").style("fill","#64748b").text(d => d.data.name || "");
+            }
+        });
+    }
+
+    function generateFinalData() {
+        const root = history[history.length - 1][0];
+        let finalCodes = [], wpl = 0, wplFormula = "";
+        function walk(node, code, pathIds) {
+            let currentPath = [...pathIds, node.id];
+            if (!node.children) {
+                finalCodes.push({ weight: node.weight, label: node.name, code: code, path: currentPath });
+                wpl += node.weight * code.length;
+                wplFormula += `(${node.weight}×${code.length}) + `;
+                return;
+            }
+            walk(node.children[0], code + "0", currentPath);
+            walk(node.children[1], code + "1", currentPath);
+        }
+        walk(root, "", []);
+        document.querySelector("#codeTable tbody").innerHTML = finalCodes.map(item => `
+            <tr onclick="highlightTrace('${item.path.join(',')}', this)">
+                <td>${item.label} (${item.weight})</td>
+                <td><code>${item.code}</code></td>
+            </tr>`).join('');
+        document.getElementById("wplDisplay").innerHTML = `
+            <div><b>计算式:</b> ${wplFormula.slice(0, -3)}</div>
+            <div style="margin-top:8px; color:var(--success); font-size:18px"><b>结果: WPL = ${wpl.toFixed(2)}</b></div>`;
+    }
+
+    function highlightTrace(pathStr, row) {
+        document.querySelectorAll('tr').forEach(r => r.classList.remove('active-row'));
+        row.classList.add('active-row');
+        render(pathStr.split(','));
+    }
+    function updateStatus(msg) { document.getElementById('status').innerText = msg; }
+</script>
+</body>
+</html>
